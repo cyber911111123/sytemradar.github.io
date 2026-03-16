@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>Siber Intelligence v14 | Universal Object Tracker</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection"></script>
+    <style>
+        body { background: #000; margin: 0; overflow: hidden; font-family: 'Consolas', monospace; }
+        #wrapper { position: relative; width: 100vw; height: 100vh; }
+        video { 
+            position: absolute; width: 100%; height: 100%; object-fit: cover; 
+            transform: scaleX(-1); opacity: 0.85; filter: contrast(1.2) brightness(1.0);
+        }
+        canvas { position: absolute; width: 100%; height: 100%; transform: scaleX(-1); z-index: 10; }
+        
+        /* Dinamik HUD Paneli */
+        .hud-v14 {
+            position: absolute; top: 20px; left: 20px; color: #00ff41;
+            background: rgba(0, 20, 0, 0.85); padding: 15px; border: 1px solid #00ff41;
+            font-size: 11px; z-index: 100; box-shadow: 0 0 20px #00ff41;
+        }
+    </style>
+</head>
+<body>
+
+<div class="hud-v14">
+    [SYSTEM_V14_ONLINE]<br>
+    SCAN_MODE: <span style="color:white">UNIVERSAL_DETECTION</span><br>
+    SENSORS: <span id="sensor-status" style="color:#00ff41">OK</span><br>
+    TARGETS: <span id="target-count" style="color:#ff0055">0</span>
+</div>
+
+<div id="wrapper">
+    <video id="video" playsinline muted></video>
+    <canvas id="output"></canvas>
+</div>
+
+<script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('output');
+    const ctx = canvas.getContext('2d');
+    const targetCountEl = document.getElementById('target-count');
+
+    let objModel, poseModel;
+
+    async function init() {
+        const stream = await navigator.mediaDevices.getUserMedia({ 
+            video: { width: 1280, height: 720, frameRate: { ideal: 30 } } 
+        });
+        video.srcObject = stream;
+        await video.play();
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        // Modelleri yükle (COCO-SSD ve MoveNet)
+        objModel = await cocoSsd.load();
+        poseModel = await poseDetection.createDetector(
+            poseDetection.SupportedModels.MoveNet,
+            { modelType: poseDetection.movenet.modelType.MULTIPOSE_LIGHTNING }
+        );
+
+        detect();
+    }
+
+    function drawObjectBox(x, y, w, h, label, color) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([0, 0]);
+        ctx.strokeRect(x, y, w, h);
+        
+        // Etiket ve Mesafe Hesaplama
+        const area = w * h;
+        let distance = (450 / Math.sqrt(area / 100)).toFixed(1);
+        
+        // Etiket Paneli
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y - 22, label.length * 10 + 60, 22);
+        ctx.fillStyle = "black";
+        ctx.font = "bold 13px Consolas";
+        ctx.fillText(`${label.toUpperCase()} | ${distance}m`, x + 5, y - 6);
+
+        // Snapline (Hedef Çizgisi)
+        ctx.beginPath();
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.25;
+        ctx.moveTo(canvas.width / 2, canvas.height);
+        ctx.lineTo(x + w / 2, y + h);
+        ctx.stroke();
+        ctx.globalAlpha = 1.0;
+    }
+
+    async function detect() {
+        const [objects, poses] = await Promise.all([
+            objModel.detect(video),
+            poseModel.estimatePoses(video)
+        ]);
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        targetCountEl.innerText = objects.length + poses.length;
+
+        // 1. OBJELER (Uçak, Araç, Drone, Telefon, Bardak vb.)
+        objects.forEach(obj => {
+            if (obj.score > 0.45) {
+                let color = "#00e5ff"; // Genel Objeler (Mavi)
+                let label = obj.class;
+
+                // Özel Hedef Renklendirmesi
+                if (['airplane', 'bird'].includes(obj.class)) {
+                    color = "#ff0055"; // Hava Hedefleri (Kırmızı)
+                    label = obj.class === "bird" ? "AERIAL_UNIT/DRONE" : "AIRCRAFT";
+                } else if (['car', 'truck', 'bus', 'motorcycle'].includes(obj.class)) {
+                    color = "#ffaa00"; // Kara Araçları (Turuncu)
+                } else if (['cell phone', 'cup', 'bottle', 'remote', 'book'].includes(obj.class)) {
+                    color = "#ffffff"; // Eldeki Objeler (Beyaz)
+                }
+
+                drawObjectBox(obj.bbox[0], obj.bbox[1], obj.bbox[2], obj.bbox[3], label, color);
+            }
+        });
+
+        // 2. İNSANLAR (Wallhack İskelet)
+        poses.forEach((pose, i) => {
+            const kps = pose.keypoints;
+            if (kps[0].score > 0.35) {
+                ctx.strokeStyle = "#00ff41";
+                ctx.lineWidth = 3;
+                ctx.shadowBlur = 12;
+                ctx.shadowColor = "#00ff41";
+
+                const pairs = poseDetection.util.getAdjacentPairs(poseDetection.SupportedModels.MoveNet);
+                pairs.forEach(([i, j]) => {
+                    if (kps[i].score > 0.35 && kps[j].score > 0.35) {
+                        ctx.beginPath();
+                        ctx.moveTo(kps[i].x, kps[i].y);
+                        ctx.lineTo(kps[j].x, kps[j].y);
+                        ctx.stroke();
+                    }
+                });
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = "#00ff41";
+                ctx.fillText(`HUMAN_ID_${100+i}`, kps[0].x + 20, kps[0].y - 20);
+            }
+        });
+
+        requestAnimationFrame(detect);
+    }
+
+    window.onload = init;
+</script>
+</body>
+</html>

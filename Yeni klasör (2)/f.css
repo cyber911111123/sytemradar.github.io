@@ -1,0 +1,20 @@
+/* Ekranın köşesindeki veri paneli */
+.data-overlay {
+    position: absolute;
+    right: 20px;
+    top: 20px;
+    width: 200px;
+    background: rgba(0, 255, 65, 0.1);
+    border-left: 3px solid #00ff41;
+    padding: 10px;
+    font-size: 12px;
+    pointer-events: none;
+}
+
+/* Glitch efekti animasyonu */
+@keyframes flicker {
+    0% { opacity: 0.8; }
+    50% { opacity: 1; }
+    100% { opacity: 0.9; }
+}
+.scanner-container { animation: flicker 0.1s infinite; }
